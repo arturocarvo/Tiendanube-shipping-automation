@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet">
+  <style>
+    body { background-color: #f1f5f9; font-family: system-ui, -apple-system, sans-serif; padding: 25px; }
+    .panel-confirmacion { background: #ffffff; border-radius: 16px; padding: 30px; box-shadow: 0 10px 25px rgba(0,0,0,0.05); }
+    .table-container { max-height: 400px; overflow-y: auto; border-radius: 8px; border: 1px solid #e2e8f0; }
+    .sticky-header { position: sticky; top: 0; z-index: 10; background-color: #0f172a !important; color: white; text-align: center; }
+    .spinner-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(255,255,255,0.9); z-index: 9999; justify-content: center; align-items: center; flex-direction: column; }
+    .badge-localidad { background-color: #1e293b; color: #f8fafc; font-weight: 700; padding: 5px 10px; border-radius: 6px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.5px; }
+  </style>
+</head>
+<body>
+
+<div id="loadingOverlay" class="spinner-overlay">
+  <div class="spinner-border text-primary mb-3" style="width: 4rem; height: 4rem;"></div>
+  <h4 class="fw-bold text-dark" id="loadingTexto">Buscando datos en Tiendanube...</h4>
+</div>
+
+<div class="container" style="max-width: 950px;">
+  <div class="panel-confirmacion">
+    
+    <div class="d-flex justify-content-between align-items-center mb-4 pb-3 border-bottom">
+      <div>
+        <h3 class="fw-bold m-0 text-dark"><i class="bi bi-file-earmark-pdf-fill text-danger"></i> Confirmación de Etiquetas (Moto CABA)</h3>
+        <p class="text-muted m-0 small">Verificá los datos antes de mandar a la impresora</p>
+      </div>
+      <span class="badge bg-dark px-3 py-2 fs-6 text-warning" id="contadorSeleccionados">0 Órdenes</span>
+    </div>
+
+    <div class="table-container mb-4">
+      <table class="table table-hover align-middle m-0" style="font-size: 0.9rem;">
+        <thead>
+          <tr>
+            <th class="sticky-header" style="width: 45px;"><input type="checkbox" id="checkMaster" checked onchange="seleccionarTodo(this)"></th>
+            <th class="sticky-header">Orden</th>
+            <th class="sticky-header">Cliente</th>
+            <th class="sticky-header">DNI</th>
+            <th class="sticky-header">Localidad</th>
+            <th class="sticky-header">Dirección</th>
+          </tr>
+        </thead>
+        <tbody id="tablaPedidos">
+          </tbody>
+      </table>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center">
+      <button class="btn btn-outline-secondary fw-bold px-4" onclick="window.close()">Cancelar</button>
+      <button class="btn btn-primary btn-lg fw-bold px-5 shadow" id="btnImprimir" onclick="generarPDFFinal()" disabled>
+        <i class="bi bi-printer-fill me-2"></i> GENERAR E IMPRIMIR SELECCIONADOS
+      </button>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  const idsRecibidos = JSON.parse('<?= infoIds ?>');
+
+  window.addEventListener('DOMContentLoaded', () => {
+    cargarDetallesDesdeTiendanube();
+  });
+
+  function toggleLoader(show, texto = "Buscando datos...") {
+    document.getElementById('loadingTexto').innerText = texto;
+    document.getElementById('loadingOverlay').style.display = show ? 'flex' : 'none';
+  }
+
+  function cargarDetallesDesdeTiendanube() {
+    toggleLoader(true, "Consultando datos de clientes en Tiendanube...");
+    google.script.run
+      .withSuccessHandler(pedidos => {
+        const tbody = document.getElementById('tablaPedidos');
+        tbody.innerHTML = "";
+        
+        if (!pedidos || pedidos.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-4">No se pudieron cargar los datos.</td></tr>`;
+          toggleLoader(false);
+          return;
+        }
+
+        pedidos.forEach(p => {
+          tbody.innerHTML += `
+            <tr>
+              <td class="text-center">
+                <input type="checkbox" class="checkPedido" value="${p.id}" checked onchange="actualizarContador()">
+              </td>
+              <td><strong>#${p.numero}</strong></td>
+              <td>${p.nombre}</td>
+              <td><small class="text-secondary">${p.dni}</small></td>
+              <td><span class="badge-localidad">${p.localidad}</span></td>
+              <td><small>${p.direccion}</small></td>
+            </tr>
+          `;
+        });
+        
+        actualizarContador();
+        toggleLoader(false);
+      })
+      .withFailureHandler(err => {
+        alert("Error: " + err.message);
+        toggleLoader(false);
+      })
+      .obtenerDetallesPreImpresion(idsRecibidos);
+  }
+
+  function seleccionarTodo(master) {
+    const checkboxes = document.querySelectorAll('.checkPedido');
+    checkboxes.forEach(cb => cb.checked = master.checked);
+    actualizarContador();
+  }
+
+  function actualizarContador() {
+    const seleccionados = document.querySelectorAll('.checkPedido:checked').length;
+    document.getElementById('contadorSeleccionados').innerText = `${seleccionados} Órdenes`;
+    document.getElementById('btnImprimir').disabled = (seleccionados === 0);
+  }
+
+  function generarPDFFinal() {
+    const checkboxes = document.querySelectorAll('.checkPedido:checked');
+    const idsAImprimir = Array.from(checkboxes).map(cb => cb.value);
+    
+    toggleLoader(true, "Fabricando archivo PDF unificado...");
+    
+    google.script.run
+      .withSuccessHandler(objetoPdf => {
+        const raw = window.atob(objetoPdf.base64);
+        const array = new Uint8Array(new ArrayBuffer(raw.length));
+        for (let i = 0; i < raw.length; i++) { array[i] = raw.charCodeAt(i); }
+        const blob = new Blob([array], {type: 'application/pdf'});
+        const link = document.createElement('a');
+        link.href = window.URL.createObjectURL(blob);
+        link.download = objetoPdf.filename;
+        document.body.appendChild(link);
+        link.click();
+        
+        toggleLoader(false);
+        alert("¡PDF generado y descargado con éxito!");
+        window.close();
+      })
+      .withFailureHandler(err => {
+        alert("Error al generar PDF: " + err.message);
+        toggleLoader(false);
+      })
+      .generarPDFRecibosDesdeTiendanube(idsAImprimir);
+  }
+</script>
+</body>
+</html>
